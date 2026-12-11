@@ -1,0 +1,17 @@
+# Logs and outputs
+*.log
+*.csv
+!samples/*.csv
+
+# Local secrets
+*.env
+.env*
+*.pfx
+*.pem
+*.key
+secrets.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

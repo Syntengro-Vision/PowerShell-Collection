@@ -1,107 +1,105 @@
-# Create a cleanup script to identify and delete unused Azure resources (VMs, resource groups, etc.)
+#Requires -Modules Az.Accounts, Az.Resources, Az.Compute, Az.Storage
+<#
+.SYNOPSIS
+    Finds and removes unused Azure resources (VMs, storage accounts, empty resource groups).
 
-# Script prompts the user for confirmation before deleting each resource group
-# Can specify resource groups that should be excluded from deletion
+.DESCRIPTION
+    Iterates every resource group in the current subscription, skipping any listed in
+    -Exclusions. Depending on the switches supplied, it removes VMs and/or storage
+    accounts, then offers to delete resource groups that end up empty. Supports
+    -WhatIf and -Confirm, and logs every action.
 
+    Run with -WhatIf first.
 
-# Connect to Azure
-Connect-AzAccount
+.EXAMPLE
+    .\Invoke-AzureResourceGroupCleanup.ps1 -DeleteVMs -DeleteEmptyResourceGroups -WhatIf
 
-# Parameters
+.EXAMPLE
+    .\Invoke-AzureResourceGroupCleanup.ps1 -SubscriptionId '<sub-id>' -DeleteStorageAccounts -Exclusions 'rg-prod','rg-shared'
+
+.NOTES
+    Author : Alejandro (Alex) Cortez, Syntengro Vision
+#>
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
-    [string[]]$Exclusions = @("CriticalRG", "DoNotDeleteRG", "ProductionRG"),
-    [switch]$WhatIf,
-    [string]$LogFile = "AzureResourceCleanup.log",
-    [switch]$DeleteEmptyResourceGroups,
-    [switch]$DeleteVMs,
-    [switch]$DeleteStorageAccounts
+    [string]   $SubscriptionId,
+    [string[]] $Exclusions = @('CriticalRG', 'DoNotDeleteRG', 'ProductionRG'),
+    [switch]   $DeleteVMs,
+    [switch]   $DeleteStorageAccounts,
+    [switch]   $DeleteEmptyResourceGroups,
+    [string]   $LogFile = (Join-Path -Path $PSScriptRoot -ChildPath 'AzureResourceCleanup.log')
 )
 
-# Function to write to log
 function Write-Log {
     param(
-        [string]$Message,
-        [ValidateSet("Info", "Warning", "Error")]
-        [string]$Severity = "Info"
+        [Parameter(Mandatory)] [string] $Message,
+        [ValidateSet('Info', 'Warning', 'Error')] [string] $Severity = 'Info'
     )
+    $entry = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Severity, $Message
+    Add-Content -Path $LogFile -Value $entry -WhatIf:$false
+    switch ($Severity) {
+        'Error'   { Write-Error   $Message -ErrorAction Continue }
+        'Warning' { Write-Warning $Message }
+        default   { Write-Verbose $Message }
+    }
+}
 
-    $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $LogEntry = "$Timestamp [$Severity]: $Message"
-    Add-Content -Path $LogFile -Value $LogEntry
-    if ($Severity -eq "Error") {
-        Write-Error $Message
-    } else {
-        if ($VerboseLogging) {
-            Write-Host $Message
+if (-not ($DeleteVMs -or $DeleteStorageAccounts -or $DeleteEmptyResourceGroups)) {
+    Write-Warning 'Nothing to do. Specify -DeleteVMs, -DeleteStorageAccounts and/or -DeleteEmptyResourceGroups.'
+    return
+}
+
+if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
+if ($SubscriptionId) { Set-AzContext -SubscriptionId $SubscriptionId | Out-Null }
+
+$context = Get-AzContext
+Write-Log "Starting cleanup in subscription '$($context.Subscription.Name)'"
+
+foreach ($rg in Get-AzResourceGroup) {
+    $rgName = $rg.ResourceGroupName
+
+    if ($rgName -in $Exclusions) {
+        Write-Log "Skipping excluded resource group: $rgName"
+        continue
+    }
+
+    Write-Log "Processing resource group: $rgName"
+
+    if ($DeleteVMs) {
+        foreach ($vm in Get-AzVM -ResourceGroupName $rgName) {
+            if ($PSCmdlet.ShouldProcess("$rgName/$($vm.Name)", 'Remove VM')) {
+                try {
+                    Remove-AzVM -ResourceGroupName $rgName -Name $vm.Name -Force -ErrorAction Stop | Out-Null
+                    Write-Log "Removed VM $($vm.Name) in $rgName"
+                }
+                catch { Write-Log "Failed to remove VM $($vm.Name) in ${rgName}: $($_.Exception.Message)" -Severity Error }
+            }
+        }
+    }
+
+    if ($DeleteStorageAccounts) {
+        foreach ($sa in Get-AzStorageAccount -ResourceGroupName $rgName) {
+            if ($PSCmdlet.ShouldProcess("$rgName/$($sa.StorageAccountName)", 'Remove storage account')) {
+                try {
+                    Remove-AzStorageAccount -ResourceGroupName $rgName -Name $sa.StorageAccountName -Force -ErrorAction Stop
+                    Write-Log "Removed storage account $($sa.StorageAccountName) in $rgName"
+                }
+                catch { Write-Log "Failed to remove storage account $($sa.StorageAccountName) in ${rgName}: $($_.Exception.Message)" -Severity Error }
+            }
+        }
+    }
+
+    if ($DeleteEmptyResourceGroups) {
+        $remaining = @(Get-AzResource -ResourceGroupName $rgName)
+        if ($remaining.Count -eq 0 -and $PSCmdlet.ShouldProcess($rgName, 'Remove empty resource group')) {
+            try {
+                Remove-AzResourceGroup -Name $rgName -Force -ErrorAction Stop | Out-Null
+                Write-Log "Removed empty resource group $rgName"
+            }
+            catch { Write-Log "Failed to remove resource group ${rgName}: $($_.Exception.Message)" -Severity Error }
         }
     }
 }
 
-# Initial Confirmation
-$OverallConfirm = Read-Host "Are you sure you want to proceed with resource cleanup? (Yes/No)"
-if ($OverallConfirm -ieq "Yes") {
-
-    Write-Log "Starting Azure Resource Cleanup"
-
-    # Retrieve All Resource Groups
-    $ResourceGroups = Get-AzResourceGroup
-
-    foreach ($RG in $ResourceGroups) {
-        # Skip Excluded Resource Groups
-        if ($RG.ResourceGroupName -in $Exclusions) {
-            Write-Log "Skipping excluded resource group: $($RG.ResourceGroupName)"
-            continue
-        }
-
-        Write-Log "Processing Resource Group: $($RG.ResourceGroupName)"
-
-        # More Granular Cleanup within Resource Group
-        if ($DeleteVMs) {
-            try {
-                $VMs = Get-AzVM -ResourceGroupName $RG.ResourceGroupName
-                foreach ($VM in $VMs) {
-                    Write-Log "Deleteing VM: $($VM.Name) in Resource Group: $($RG.ResourceGroupName)"
-                    Remove-AzVM -ResourceGroupName $RG.ResourceGroupName -Name $VM.Name -Force -WhatIf:$WhatIf
-                } catch {
-                    Write-Log "Error deleting VMs in $($RG.ResourceGroupName): $($_.Exception.Message)" -Severity "Error"
-                }
-            }
-            if ($DeleteStorageAccounts) {
-                try {
-                    $StorageAccounts = Get-AzStorageAccount -ResourceGroupName $RG.ResourceGroupName
-                    foreach ($SA in $StorageAccounts) {
-                        Write-Log "Deleting Storage Account: $($SA.Name) in Resource Group: $($RG.ResourceGroupName)"
-                        Remove-AzStorageAccount -ResourceGroupName $RG.ResourceGroupName -Name $SA.Name -Force -WhatIf:$WhatIf
-                    }
-                } catch {
-                    Write-Log "Error deleting Storage Accounts in $($RG.ResourceGroupName): $($_.Exception.Message)" -Severity "Error"
-                }
-            }
-
-            # Check if Resource Group is empty after deleting resources inside
-            if ($DeleteEmptyResourceGroups)
-            {
-                $resourcesInRG = Get-AzResource -ResourceGroupName $RG.ResourceGroupName
-                if ($resourcesInRG.Count -eq 0)
-                {
-                    $ConfirmRGDelete = Read-Host "Resource Group $($RG.ResourceGroupName) is now empty. Do you want to delete it? (Yes/No)"
-                    Info ($ConfirmRGDelete -ieq "Yes") {
-                        try {
-                            Write-Log "Deleting empty Resource Group: $($RG.esourceGroupName)"
-                            Remove-AzResourceGroup -Name $RG.ResourceGroupName -Force -WhatIf:$WhatIf
-                        }
-                        catch {
-                            Write-Log "Error deleting Resource Group $($RG.ResourceGroupName): $($_.Exception.Message)" -Severity "Error"
-                        }
-                    } else {
-                        Write-Log "Skipping deletion of empty Resource Group: $($RG.ResourceGroupName)"
-                    }
-                }
-            }
-        }
-    } else {
-        Write-Log "Cleanup process cancelled by user."
-    }
-
-    Write-Log "Resource Group Cleanup Completed."
-
+Write-Log 'Cleanup complete.'
+Write-Host "Cleanup complete. Log: $LogFile" -ForegroundColor Green

@@ -1,37 +1,31 @@
-Author: Alex
-Date: 12/30/2024
-Description: This PowerShell script automates the generation of a report containing key attributes for Microsoft 365 users.
+# Get-M365UserReport
 
-Functionality
-Connects to Microsoft Graph using the Microsoft.Graph module.
-Retrieves user data based on optional filtering criteria.
-Extracts relevant user information like display name, email, licenses, and last login date.
-Exports the user data to a CSV file.
-Usage
-Save the script: Save this code as Get-M365UserReport.ps1.
-Install the Microsoft.Graph module: If not already installed, run Install-Module Microsoft.Graph in your PowerShell session.
-Run the script: Execute the script using .\Get-M365UserReport.ps1 in your PowerShell terminal.
-Optional Parameters:
+Exports a CSV report of Microsoft 365 users: display name, UPN, mail, account status, user type, assigned licenses and **last sign-in time**.
 
--OutputPath: Specify the output path for the CSV file. Defaults to C:\Reports\M365_User_Report_{yyyyMMdd}.csv.
--Filter: Apply an OData filter to the user data retrieval. Use syntax like startswith(userPrincipalName, 'test') or accountEnabled eq true.
--LicensedUsersOnly: Include only users with assigned licenses in the report.
-Examples:
+## Requirements
 
-Generate a report for all users with the default output path:
-PowerShell
+- PowerShell 7+ (or Windows PowerShell 5.1)
+- `Microsoft.Graph.Authentication` and `Microsoft.Graph.Users` modules
+- Graph scopes `User.Read.All` and `AuditLog.Read.All` (sign-in activity needs Entra ID P1 or P2)
 
+## Parameters
+
+| Parameter | Description |
+|---|---|
+| `-OutputPath` | CSV path. Defaults to `.\M365_User_Report_<yyyyMMdd>.csv` |
+| `-Filter` | Optional OData filter, for example `accountEnabled eq true` |
+| `-LicensedUsersOnly` | Only include users with at least one assigned license |
+
+## Usage
+
+```powershell
+# All users, default output (current folder)
 .\Get-M365UserReport.ps1
-Generate a report for users in the "Sales" department and save it to a specific path:
-PowerShell
 
-.\Get-M365UserReport.ps1 -OutputPath "D:\Reports\SalesUsers.csv" -Filter "Department eq 'Sales'"
-Generate a report including only users with assigned licenses:
-PowerShell
+# Licensed users in Sales, custom path
+.\Get-M365UserReport.ps1 -Filter "department eq 'Sales'" -LicensedUsersOnly -OutputPath D:\Reports\Sales.csv
+```
 
-.\Get-M365UserReport.ps1 -LicensedUsersOnly
-Notes
-This script requires the Microsoft.Graph module. Install it with Install-Module Microsoft.Graph.
-Ensure you have the necessary permissions to access user data in Microsoft Graph.
-Contributing
-Feel free to suggest improvements or additional features by creating a pull request on a forked copy of this repository (if applicable).
+---
+
+<sub>Built by <b>Alejandro (Alex) Cortez</b> · Founder &amp; Chief Solutions Architect, <a href="https://syntengrovision.com">Syntengro Vision</a> · San Diego, CA</sub>
