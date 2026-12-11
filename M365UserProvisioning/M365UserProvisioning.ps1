@@ -1,139 +1,131 @@
-# Automate user account creation in Microsoft 365 - Enhance Security and Features
-# Uses Azure Key Vault for secure configuration
+#Requires -Version 7.0
+#Requires -Modules Az.Accounts, Az.KeyVault, Microsoft.Graph.Authentication, Microsoft.Graph.Users, Microsoft.Graph.Groups, Microsoft.Graph.Identity.DirectoryManagement
+<#
+.SYNOPSIS
+    Creates a Microsoft 365 user, assigns a licence and adds default group memberships.
 
-# Region Configuration and Setup
+.DESCRIPTION
+    Tenant configuration (domain, licence SKU ID, default group IDs) is read from
+    Azure Key Vault so no environment details live in the script. A strong random
+    password is generated and the user must change it at first sign-in. Passwords
+    are never written to the log.
 
-# Import necessary modules
-try {
-    Import-Module Az.KeyVault
-    Import-Module Microsoft.Graph
-} catch {
-    Write-Error "Failed to import required modules: $($_.Exception.Message)"
-    Exit 1
-}
+.PARAMETER KeyVaultName
+    Name of the Azure Key Vault holding the configuration secrets.
 
-# Azure Key Vault Configuration (Replace with your values)
-$KeyVaultName = "your-keyvault-name"
-$DomainSecretName = "domain"
-$LicenseSkuIdSecretName = "License-sku-id"
-$GroupObjectIdsSecretName = "group-object-ids"
+.EXAMPLE
+    .\M365UserProvisioning.ps1 -KeyVaultName 'kv-identity-config' -FirstName 'Jane' -LastName 'Doe' -UsageLocation 'US'
 
-# Log File Path
-$LogFile = "C:\UserCreation.log"
+.NOTES
+    Author : Alejandro (Alex) Cortez, Syntengro Vision
+    Key Vault secrets expected: 'domain', 'license-sku-id', 'group-object-ids' (comma-separated)
+    Graph scopes: User.ReadWrite.All, Group.ReadWrite.All, Directory.Read.All
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)] [string] $KeyVaultName,
+    [Parameter(Mandatory)] [string] $FirstName,
+    [Parameter(Mandatory)] [string] $LastName,
+    [string] $Department,
+    [string] $Location,
+    [ValidatePattern('^[A-Z]{2}$')] [string] $UsageLocation = 'US',
+    [string] $LogFile = (Join-Path -Path $PSScriptRoot -ChildPath 'UserProvisioning.log')
+)
 
-# Function to write to log
-Function Write-Log {
+$ErrorActionPreference = 'Stop'
+
+function Write-Log {
     param(
-        [string]$Message,
-        [ValidateSet("Info", "Warning", "Error")][string]$Severity = "Info"
+        [Parameter(Mandatory)] [string] $Message,
+        [ValidateSet('Info', 'Warning', 'Error')] [string] $Severity = 'Info'
     )
-    $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $LogEntry = "Timestamp [$Severity] $Message"
-    Add-Content -Path $LogFile -Value $LogEntry
-    if ($Severity -eq "Error") { Write-Error $Message } # Also write to console for errors
-    else { Write-Host $Message}
-}
-
-# Retrieve secrets from Azure Key Vault
-Function Get-SecretFromKeyVault {
-    param(
-        [string]$SecretName
-    ) try {
-        $secret = Get-AzKeyVaultSecret -VaultName $KeyVaultName -Name $SecretName
-        return $secret.SecretValueText
-    } catch {
-        Write-Log "Error retrieving '$SecretName' from Key Vault: $($_.Exception.Message)" -Severity "Error"
-        return $null # Return null to indicate failure
+    $entry = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Severity, $Message
+    Add-Content -Path $LogFile -Value $entry
+    switch ($Severity) {
+        'Error'   { Write-Error   $Message -ErrorAction Continue }
+        'Warning' { Write-Warning $Message }
+        default   { Write-Host    $Message }
     }
 }
 
-# Retrieve configuration from Key Vault
-$Domain = Get-SecretFromKeyVault -SecretName $DomainSecretName
-$DefaultLicenseSkuId = Get-SecretFromKeyVault -SecretName $LicenseSkuIdSecretName
-$GroupObjectIdsString = Get-SecretFromKeyVault -SecretName $GroupObjectIdsSecretName
-
-# Convert the string of comma separated value to an array of object IDs
-if ($GroupObjectIdsString) {
-    $DefaultGroups = $GroupObjectIdsString -split ","
-} else {
-    Write-Log "Failed to retrieve required configuration from Key Vault. Exiting"
-    Exit 1
+function Get-KeyVaultValue {
+    param([Parameter(Mandatory)] [string] $SecretName)
+    # -AsPlainText replaces the deprecated SecretValueText property (Az.KeyVault 3.x+)
+    Get-AzKeyVaultSecret -VaultName $KeyVaultName -Name $SecretName -AsPlainText
 }
 
-# endregion
-
-# Region User Input and Validation
-
-# User Input
-$FirstName = Read-Host "Enter First Name"
-$LastName = Read-Host "Enter Last Name"
-$Department = Read-Host "Enter Department (Optional)"
-$Location = Read-Host "Enter Location (Optional)"
-$UserEmail = "FirstName.$LastName@domain.com"
-
-# Configrm user details
-Write-Host "Please confirm the information."
-Write-Host "First Name: $FirstName"
-Write-Host "Last Name: $LastName"
-Write-Host "Email: $UserEmail"
-Write-Host "Department: $Department"
-Write-Host "Location: $Location"
-
-$confirmation = Read-Host "Are these details correct? (y/n)"
-if ($confirmation -ne "y") {
-    Write-Log "User creation canceled by user."
-    Write-Host "User creation canceled."
-    Exit 0
+function New-StrongPassword {
+    param([int] $Length = 20)
+    $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+'
+    $bytes = [byte[]]::new($Length)
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
 }
 
-# endregion
-
-# Region USer Creation and Group Membership
-
-# Generate a strong random password
-Function Generate-StrongPassword {
-    [System.Web.Security.Membership]::GeneratePassword(16, 2) # Length 16, 2 non-alphanumeric
-}
-$Password = Generate-StrongPassword
-
-# Connect to Microsoft Graph with error handling
-Write-Log "Connecting to Microsoft Graph..."
 try {
-    Connect-MgGraph -Scopes "User.ReadWrite.All", "Group.ReadWrite.All", "Directory.Read.All"
-    Write-Log "Connected to Microsoft Graph."
-}
-catch {
-    Write-Log "Error connecting to Microsoft Graph: $($_.Exception.Message)" -Severity "Error"
-    Exit 1
-}
+    # --- Configuration from Key Vault -------------------------------------
+    if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
+    $domain       = Get-KeyVaultValue -SecretName 'domain'
+    $licenseSkuId = Get-KeyVaultValue -SecretName 'license-sku-id'
+    $groupIds     = (Get-KeyVaultValue -SecretName 'group-object-ids') -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
 
+    if (-not $domain -or -not $licenseSkuId) {
+        throw 'Required configuration (domain / license-sku-id) is missing from Key Vault.'
+    }
 
-# Create User
-Write-Log "Creating user: $UserEmail" # Log the username
-try {
-    $user = New-MgUser -AccountEnabled $true `
-    -DisplayName "$FirstName $LastName" `
-    -UserPrincipalName $UserEmail `
-    -PasswordProfile @{ Password = $Password; ForceChangePasswordNextSignIn = $true } `
-    -MailNickName "$FirstName$LastName"
+    # --- Build identity -----------------------------------------------------
+    $mailNickname = ('{0}.{1}' -f $FirstName, $LastName).ToLower() -replace '[^a-z0-9.]', ''
+    $upn          = '{0}@{1}' -f $mailNickname, $domain
 
-    Write-Host "User $UserEmail created successfully"
-    Write-Log "User created successfully: $UserEmail"
+    Write-Host "`nAbout to create:" -ForegroundColor Cyan
+    [pscustomobject]@{ Name = "$FirstName $LastName"; UPN = $upn; Department = $Department; Location = $Location } | Format-List
 
-        # Add User to Groups
-    if ($DefaultGroups) {
-        foreach ($GroupdId in $DefaultGroups) {
-            try {
-                Add-MgGroupMember -GroupdId $GroupdId -DirectoryObjectId $user.Id
-                Write-Log "User $UserEmail added to group: $GrouId"
-            } catch {
-                Write-Log "Error adding user $UserEmail to grpup $GroupdId: $($_.Exception.Message)" -Severity "Warning" # Warning as group membership shouldn't halt user creation
-            }
+    if (-not $PSCmdlet.ShouldProcess($upn, 'Create Microsoft 365 user')) { return }
+
+    Connect-MgGraph -Scopes 'User.ReadWrite.All', 'Group.ReadWrite.All', 'Directory.Read.All' -NoWelcome
+
+    if (Get-MgUser -Filter "userPrincipalName eq '$upn'" -ErrorAction SilentlyContinue) {
+        throw "A user with UPN $upn already exists."
+    }
+
+    # --- Create user ----------------------------------------------------------
+    $userParams = @{
+        AccountEnabled    = $true
+        DisplayName       = "$FirstName $LastName"
+        GivenName         = $FirstName
+        Surname           = $LastName
+        UserPrincipalName = $upn
+        MailNickname      = $mailNickname
+        UsageLocation     = $UsageLocation
+        PasswordProfile   = @{ Password = (New-StrongPassword); ForceChangePasswordNextSignIn = $true }
+    }
+    if ($Department) { $userParams['Department']     = $Department }
+    if ($Location)   { $userParams['OfficeLocation'] = $Location }
+
+    $user = New-MgUser @userParams
+    Write-Log "Created user $upn"
+
+    # --- Licence ------------------------------------------------------------
+    Set-MgUserLicense -UserId $user.Id -AddLicenses @(@{ SkuId = $licenseSkuId }) -RemoveLicenses @() | Out-Null
+    Write-Log "Assigned licence $licenseSkuId to $upn"
+
+    # --- Groups -------------------------------------------------------------
+    foreach ($groupId in $groupIds) {
+        try {
+            New-MgGroupMember -GroupId $groupId -DirectoryObjectId $user.Id
+            Write-Log "Added $upn to group $groupId"
+        }
+        catch {
+            Write-Log "Could not add $upn to group ${groupId}: $($_.Exception.Message)" -Severity Warning
         }
     }
-} catch {
-    Write-Log "Error creating user $UserEmail: $($_.Exception.Message)" -Severity "Error"
+
+    Write-Host "`nUser $upn provisioned. Deliver the temporary password through your secure channel (reset it in the Entra admin center if needed)." -ForegroundColor Green
 }
-
-# endregion
-
+catch {
+    Write-Log "Provisioning failed: $($_.Exception.Message)" -Severity Error
+    exit 1
+}
+finally {
+    if (Get-MgContext) { Disconnect-MgGraph | Out-Null }
+}

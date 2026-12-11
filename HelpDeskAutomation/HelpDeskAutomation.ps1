@@ -1,128 +1,102 @@
-# Help Desk Automation Script
-# Author: Alex
-# Date: 12/25/2024
-# Description: Automates common help desk tasks such as mapping network drives, clearing printer queues remotely, and troubleshooting connectivity.
+<#
+.SYNOPSIS
+    Interactive help-desk toolkit: map network drives, clear remote print queues
+    and troubleshoot connectivity.
 
+.EXAMPLE
+    .\HelpDeskAutomation.ps1
 
-# How it works
-# 1. Maping Network Drives - Users input the drive letter and network path, and the script uses New-PSDrive to map the drive
-# 2. Clearing Printer Queues - The script queries the Win32_PRintJob class to find and delet the print jobs for the specified printer on the specified computer
-# 3. Troubleshooting Connectivity - The script pings the hostname and resolves its DNS name using Test-Connection and Resolve-DnsName
-# 4. Interactive Menu - The script uses a simple menu to guide the uset through the different options
+.NOTES
+    Author : Alejandro (Alex) Cortez, Syntengro Vision
+    Requires Windows PowerShell 5.1+ or PowerShell 7+ on Windows.
+    Clearing remote print queues requires admin rights on the target computer.
+#>
+[CmdletBinding()]
+param()
 
-# Function tp map a network drive
-function Map-NetworkDrive {
-    param (
-        [string]$DriveLetter,
-        [string]$NetworkPath,
-        [switch]$Persist 
+function Connect-NetworkDrive {
+    param(
+        [Parameter(Mandatory)] [ValidatePattern('^[A-Za-z]$')] [string] $DriveLetter,
+        [Parameter(Mandatory)] [ValidatePattern('^\\\\[^\\]+\\.+')] [string] $NetworkPath,
+        [switch] $Persist
     )
     try {
-        if ($DriveLetter.Length -ne 1 -or $DriveLetter -notmatch "^[A-Z]$") {
-            throw "Invalid drive letter. Must be a single uppercase letter (A-Z)."
-        }
-        if ($NetworkPath -notmatch "^\\\\") {
-            throw "Invalid network path. Must start with \\\\."
-        }
-
-        Write-Host "Mapping drive $DriveLetter to $NetworkPath..."
-        if ($Persist) {
-            New-PSDrive -Name $DriveLetter -PSProvider FileSystem -Root $NetworkPath -Persist
-        } else {
-            New-PSDrive -Name $DriveLetter -PSProvider FileSystem -Root $NetworkPath
-        }
-        Write-Host "Drive $DriveLetter successfully mapped to $NetworkPath." -ForegroundColor Green  
-    } catch {
-        Write-Error "Failed to map drive $DriveLetter : $_"
+        $DriveLetter = $DriveLetter.ToUpper()
+        Write-Host "Mapping ${DriveLetter}: to $NetworkPath..."
+        New-PSDrive -Name $DriveLetter -PSProvider FileSystem -Root $NetworkPath -Persist:$Persist -Scope Global -ErrorAction Stop | Out-Null
+        Write-Host "Drive ${DriveLetter}: mapped to $NetworkPath." -ForegroundColor Green
+    }
+    catch {
+        Write-Error "Failed to map drive ${DriveLetter}: $($_.Exception.Message)"
     }
 }
 
-# Function to clear printer queues remotely
-function Clear-PrinterQueue {
-    param (
-        [string]$ComputerName,
-        [string]$PrinterName
+function Clear-RemotePrintQueue {
+    param(
+        [Parameter(Mandatory)] [string] $ComputerName,
+        [Parameter(Mandatory)] [string] $PrinterName
     )
     try {
-        Test-Connection -ComputerName $ComputerName -Quiet -ErrorAction Stop
-        Write-Host "Clearing printer queue for $PrinterName on $ComputerName..."
-        $wmiQuery = "SELECT * FROM Win32_PrintJob WHERE Name LIKE '%$PrinterName%'"
-        $printJobs = Get-WmiObject -Query $wmiQuery -ComputerName $ComputerName
-        $jobsDeleted = $printJobs.Count
-        foreach ($job in $printJobs) {
-            $job.Delete()
+        if (-not (Test-Connection -ComputerName $ComputerName -Count 1 -Quiet)) {
+            throw "$ComputerName is not reachable."
         }
-        Write-Host "Cleared $jobsDeleted print job(s) successfully for $PrinterName on $ComputerName." -ForegroundColor Green
-    } catch {
-        Write-Error "Failed to clear printer queue: $_"
+        Write-Host "Clearing print queue for '$PrinterName' on $ComputerName..."
+        $jobs = @(Get-CimInstance -ClassName Win32_PrintJob -ComputerName $ComputerName -ErrorAction Stop |
+                  Where-Object { $_.Name -like "*$PrinterName*" })
+        $jobs | Remove-CimInstance -ErrorAction Stop
+        Write-Host "Cleared $($jobs.Count) print job(s) for '$PrinterName' on $ComputerName." -ForegroundColor Green
+    }
+    catch {
+        Write-Error "Failed to clear print queue: $($_.Exception.Message)"
     }
 }
 
-# Function to troubleshoot connectivity
-function Troubleshoot-Connectivity {
-    param (
-        [string]$Hostname
-    )
+function Test-HostConnectivity {
+    param([Parameter(Mandatory)] [string] $Hostname)
     try {
-        if ($Hostname -notmatch "^([a-zA-Z0-9]+(-[a-zA-Z0-9]+)*\.)+[a-zA-Z]{2,}|^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$") {
-            throw "Invalid hostname or IP address."
-        }
         Write-Host "Pinging $Hostname..."
-        $pingResult = Test-Connection -ComputerName $Hostname -Count 1 -Quiet
-        if ($pingResult) {
+        if (Test-Connection -ComputerName $Hostname -Count 2 -Quiet) {
             Write-Host "$Hostname is reachable." -ForegroundColor Green
-        } else {
+        }
+        else {
             Write-Host "$Hostname is not reachable." -ForegroundColor Red
         }
 
         Write-Host "Resolving DNS for $Hostname..."
-        $dnsResult = Resolve-DnsName -Name $Hostname -ErrorAction Stop
-        Write-Host "DNS resolved for $Hostname: $($dnsResult.IPAddress)" -ForegroundColor Green
-    } catch {
-        Write-Error "Connectivity troubleshooting failed for $Hostname: $_"
+        $records = Resolve-DnsName -Name $Hostname -ErrorAction Stop | Where-Object { $_.IPAddress }
+        Write-Host "DNS for ${Hostname}: $(($records.IPAddress) -join ', ')" -ForegroundColor Green
+    }
+    catch {
+        Write-Error "Connectivity check failed for ${Hostname}: $($_.Exception.Message)"
     }
 }
 
-# Main Menu
-function Main-Menu {
-    while ($true) {
-        Write-Host "`n--- Help Desk Automation ---"
-        Write-Host "1. Map a Network Drive"
-        Write-Host "2. Clear Printer Queue"
-        Write-Host "3. Troubleshoot Connectivity"
-        Write-Host "4. Exit"
-        $choice = Read-Host "Enter your choice (1-4)"
+function Show-Menu {
+    do {
+        Write-Host "`n--- Help Desk Automation ---" -ForegroundColor Cyan
+        Write-Host '1. Map a network drive'
+        Write-Host '2. Clear a remote print queue'
+        Write-Host '3. Troubleshoot connectivity'
+        Write-Host '4. Exit'
+        $choice = Read-Host 'Enter your choice (1-4)'
 
         switch ($choice) {
-            "1" { # Map Network Drive
-                $driveLetter = Read-Host "Enter the drive letter (e.g., Z)"
-                $NetworkPath = Read-Host "Enter the network path (e.g., \\server\share)"
-                $persistChoice = Read-Host "Make the drive persistent across logins? (y/n)"
-                if ($persistChoice -eq "y") {
-                    Map-NetworkDrive -DriveLetter $driveLetter -NetworkPath $NetworkPath -Persist
-                } else {
-                    Map-NetworkDrive -DriveLetter $driveLetter -NetworkPath $NetworkPath
-                }
+            '1' {
+                $letter  = Read-Host 'Drive letter (e.g., Z)'
+                $path    = Read-Host 'Network path (e.g., \\server\share)'
+                $persist = (Read-Host 'Persist across sign-ins? (y/n)') -eq 'y'
+                Connect-NetworkDrive -DriveLetter $letter -NetworkPath $path -Persist:$persist
             }
-            "2" { # Clear Printer Queue
-                $computerName = Read-Host "Enter the remote computer name"
-                $printerName = Read-Host "Enter the printer name"
-                Clear-PrinterQueue -ComputerName $computerName -PrinterName $printerName
+            '2' {
+                Clear-RemotePrintQueue -ComputerName (Read-Host 'Remote computer name') -PrinterName (Read-Host 'Printer name')
             }
-            "3" { # Troubleshoot Connectivity
-                $hostname = Read-Host "Enter the hostname or IP address to troubleshoot"
-                Troubleshoot-Connectivity -Hostname $hostname
+            '3' {
+                Test-HostConnectivity -Hostname (Read-Host 'Hostname or IP address')
             }
-            "4" { # Exit
-                Write-Host "Exiting... Goodbye!" -ForegroundColor Yellow
-                break
-            }
-            default {
-                Write-Host "Invalid choice. Please try again." -ForegroundColor Red
-            }
+            '4' { Write-Host 'Goodbye!' -ForegroundColor Yellow }
+            default { Write-Host 'Invalid choice. Please try again.' -ForegroundColor Red }
         }
-    }
+    } while ($choice -ne '4')
 }
 
-# Start the script
-Main-Menu
+Show-Menu

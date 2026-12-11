@@ -1,54 +1,38 @@
-Author: Alex
-Date: 12/28/2024
-Description: This PowerShell script automates user account creation in Microsoft 365 with enhanced security and functionality. It leverages Azure Key Vault to store sensitive configuration values, ensuring they are not exposed within the script itself.
+# M365UserProvisioning
 
-Features
-Securely retrieves domain, license SKU ID, and group object IDs from Azure Key Vault.
-Generates strong, random passwords for new users.
-Requests user confirmation before creating the account.
-Handles potential errors during module imports, Key Vault access, Graph connection, user creation, and group membership.
-Logs user creation details (username) to a designated log file, excluding sensitive information like passwords.
-Allows adding users to multiple groups specified by comma-separated IDs in Key Vault.
-Prerequisites
-Azure Active Directory (AAD) Tenant: You'll need an AAD tenant with Microsoft 365 services enabled.
-Azure Key Vault: Create an Azure Key Vault to store sensitive configuration values.
-PowerShell: Ensure you have a recent version of PowerShell installed.
-Microsoft Graph Permissions: The script requires permissions to create users and manage groups in Microsoft Graph. You can grant these permissions using Azure AD App Registrations.
-Instructions
-Configure Azure Key Vault:
+Creates a Microsoft 365 user, assigns a license and adds default group memberships. All tenant configuration is read from **Azure Key Vault**, so no domains, SKU IDs or group IDs live in the script.
 
-Create a Key Vault in your Azure subscription.
-Store the following secrets in your Key Vault:
-domain: Your Microsoft 365 domain name (e.g., contoso.com).
-license-sku-id: The license SKU ID for the users (optional).
-group-object-ids: A comma-separated list of group object IDs to add users to (optional).
-Grant the script's identity (service account or user account) access to retrieve secrets from Key Vault.
-Update Script Configuration:
+## Requirements
 
-Replace your-keyvault-name with the name of your Key Vault.
-Ensure the script has the appropriate permissions to connect to Microsoft Graph (refer to the Prerequisites section).
-Update the $LogFile path if you want to store logs in a different location.
-Run the Script:
+- PowerShell 7+
+- `Az.Accounts`, `Az.KeyVault` and `Microsoft.Graph` modules
+- Key Vault secrets: `domain`, `license-sku-id` and `group-object-ids` (comma-separated)
+- Graph scopes `User.ReadWrite.All`, `Group.ReadWrite.All` and `Directory.Read.All`
 
-Open a PowerShell window with elevated privileges (Run as administrator).
-Navigate to the directory where the script is saved.
-Run the script: ./Automate-UserCreation.ps1 (replace the filename if necessary).
-Follow Prompts:
+## Parameters
 
-The script will prompt you to enter user information like First Name, Last Name, Department, and Location (optional).
-It will then request confirmation before creating the user.
-Security Considerations
-This script prioritizes security by:
+| Parameter | Description |
+|---|---|
+| `-KeyVaultName` | Key Vault that holds the configuration secrets |
+| `-FirstName / LastName` | The UPN is built as `first.last@<domain>` |
+| `-Department / Location` | Optional profile fields |
+| `-UsageLocation` | Two-letter country code, required for licensing (default `US`) |
 
-Storing sensitive information (domain, license SKU ID, group object IDs) in Azure Key Vault.
-Avoiding logging passwords in plain text.
-Using try-catch blocks to handle potential errors gracefully.
-Additional Notes
-This script is intended for demonstration purposes and may require further customization depending on your specific environment.
-Always test the script thoroughly in a non-production environment before deploying it to production.
-Consider using Azure AD cmdlets or Microsoft Graph API directly for more granular control over user creation.
-Further Resources:
+## Usage
 
-Azure Key Vaults: https://learn.microsoft.com/en-us/azure/key-vault/
-Microsoft Graph Permissions: https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc
-Connect to Microsoft Graph with PowerShell: https://learn.microsoft.com/en-us/powershell/microsoftgraph/get-started?view=graph-powershell-1.01   
+```powershell
+.\M365UserProvisioning.ps1 -KeyVaultName kv-identity-config -FirstName Jane -LastName Doe -Department Finance -UsageLocation US
+
+# Preview without creating anything
+.\M365UserProvisioning.ps1 -KeyVaultName kv-identity-config -FirstName Jane -LastName Doe -WhatIf
+```
+
+## Security notes
+
+- Generates a cryptographically random 20-character password and requires a change at first sign-in
+- Never writes passwords to the console or log
+- Checks for an existing UPN before it creates the user
+
+---
+
+<sub>Built by <b>Alejandro (Alex) Cortez</b> · Founder &amp; Chief Solutions Architect, <a href="https://syntengrovision.com">Syntengro Vision</a> · San Diego, CA</sub>

@@ -1,34 +1,35 @@
-Author: Alex
-Date: 12/31/2024
-Description: This PowerShell script helps you identify and delete unused resources (VMs, Storage Accounts, etc.) within Azure Resource Groups. It provides flexibility with exclusions, confirmation prompts, and logging.
+# Invoke-AzureResourceGroupCleanup
 
-## Features:
-Identify and delete unused VMs and Storage Accounts within resource groups.
-Specify resource groups to be excluded from cleanup.
-Prompt for confirmation before deleting each resource group and empty resource groups.
-Log cleanup activities to a file.
-Optionally control logging verbosity (implicit based on execution context).
+Finds and removes unused Azure resources (VMs, storage accounts and resource groups left empty), with exclusions, confirmation prompts and full logging.
 
-## Using the Script:
-Save the script: Download or copy the script content and save it as a .ps1 file (e.g., Cleanup-AzureResourceGroups.ps1).
-Set Execution Policy (if needed): Depending on your PowerShell execution policy, you might need to run Set-ExecutionPolicy RemoteSigned to allow running downloaded scripts.
-Run the script: Open a PowerShell window and navigate to the directory where you saved the script. Then, run the script with desired parameters:
-PowerShell
+> ⚠️ **This script deletes resources.** Always run it with `-WhatIf` first.
 
-.\Cleanup-AzureResourceGroups.ps1 -DeleteVMs -DeleteStorageAccounts -DeleteEmptyResourceGroups -LogFile "CleanupLog.txt"
+## Requirements
 
-## Parameters:
--Exclusions (string[]): An array of resource group names to exclude from cleanup (default: "CriticalRG", "DoNotDeleteRG", "ProductionRG").
--WhatIf (switch): Performs a dry run without deleting anything (useful for testing).
--LogFile (string): Path to the log file for recording cleanup activities (default: "AzureResourceCleanup.log").
--DeleteVMs (switch): Enables deletion of VMs within resource groups.
--DeleteStorageAccounts (switch): Enables deletion of Storage Accounts within resource groups.
--DeleteEmptyResourceGroups (switch): Prompts for deleting resource groups that become empty after cleanup.
+- `Az.Accounts`, `Az.Resources`, `Az.Compute` and `Az.Storage` modules
+- Contributor (or higher) on the target subscription
 
-## Notes:
-This script requires Azure PowerShell cmdlets. Ensure you have them installed before running the script.
-Be cautious when deleting resources as it's a permanent action.
-Review the script's code and comments for a deeper understanding.
+## Parameters
 
-## Contributing:
-Feel free to suggest improvements or additional features by creating a pull request on a public repository hosting the script.
+| Parameter | Description |
+|---|---|
+| `-SubscriptionId` | Target subscription (defaults to the current context) |
+| `-Exclusions` | Resource groups that are never touched |
+| `-DeleteVMs` | Remove virtual machines |
+| `-DeleteStorageAccounts` | Remove storage accounts |
+| `-DeleteEmptyResourceGroups` | Remove resource groups left empty after cleanup |
+| `-LogFile` | Log path (defaults to the script folder) |
+
+## Usage
+
+```powershell
+# Dry run
+.\Invoke-AzureResourceGroupCleanup.ps1 -DeleteVMs -DeleteEmptyResourceGroups -WhatIf
+
+# Remove storage accounts outside protected groups, with a prompt for each
+.\Invoke-AzureResourceGroupCleanup.ps1 -DeleteStorageAccounts -Exclusions rg-prod,rg-shared
+```
+
+---
+
+<sub>Built by <b>Alejandro (Alex) Cortez</b> · Founder &amp; Chief Solutions Architect, <a href="https://syntengrovision.com">Syntengro Vision</a> · San Diego, CA</sub>
